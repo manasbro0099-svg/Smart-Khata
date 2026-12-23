@@ -1,0 +1,1120 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 160;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.email.lower() == 'manasbro0099@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]+$');
+    }
+
+    function isValidInviteCodeStr(code) {
+      return code is string && code.size() >= 6 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function memberKey(familyId, uid) {
+      return familyId + '_' + uid;
+    }
+
+    function memberDocPath(familyId, uid) {
+      return /databases/$(database)/documents/familyMembers/$(memberKey(familyId, uid));
+    }
+
+    function isFamilyMember(familyId) {
+      return isVerifiedUser() && exists(memberDocPath(familyId, request.auth.uid));
+    }
+
+    function familyMemberRole(familyId) {
+      return get(memberDocPath(familyId, request.auth.uid)).data.role;
+    }
+
+    function isFamilyOwner(familyId) {
+      return isFamilyMember(familyId) && familyMemberRole(familyId) == 'owner';
+    }
+
+    function isFamilyContributor(familyId) {
+      return isFamilyMember(familyId) && (familyMemberRole(familyId) == 'owner' || familyMemberRole(familyId) == 'member');
+    }
+
+    function orderDocPath(orderId) {
+      return /databases/$(database)/documents/orders/$(orderId);
+    }
+
+    function isOrderShopkeeper(orderId) {
+      return isVerifiedUser() && get(orderDocPath(orderId)).data.shopkeeperId == request.auth.uid;
+    }
+
+    function isOrderFamilyMember(orderId) {
+      return isVerifiedUser() && isFamilyMember(get(orderDocPath(orderId)).data.familyId);
+    }
+
+    function isOrderFamilyContributor(orderId) {
+      return isVerifiedUser() && isFamilyContributor(get(orderDocPath(orderId)).data.familyId);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'accountType', 'activeFamilyId', 'shopId', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'accountType', 'activeFamilyId', 'shopId', 'language', 'createdAt', 'updatedAt'])
+        && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.accountType is string && data.accountType in ['family', 'shopkeeper', 'admin']
+        && data.activeFamilyId is string && data.activeFamilyId.size() <= 128
+        && (data.activeFamilyId == '' || isValidId(data.activeFamilyId))
+        && data.shopId is string && data.shopId.size() <= 128
+        && (data.shopId == '' || isValidId(data.shopId))
+        && data.language is string && data.language in ['en', 'hi']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamily(data, familyId) {
+      return data.keys().hasAll(['id', 'name', 'currency', 'inviteCode', 'ownerId', 'monthlyBudget', 'preferredShopId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'currency', 'inviteCode', 'ownerId', 'monthlyBudget', 'preferredShopId', 'createdAt', 'updatedAt'])
+        && data.id == familyId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.currency is string && data.currency in ['INR', 'USD']
+        && isValidInviteCodeStr(data.inviteCode)
+        && isValidId(data.ownerId)
+        && (data.monthlyBudget is int || data.monthlyBudget is float)
+        && data.monthlyBudget >= 0 && data.monthlyBudget <= 1000000000
+        && data.preferredShopId is string && data.preferredShopId.size() <= 128
+        && (data.preferredShopId == '' || isValidId(data.preferredShopId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyMember(data, key) {
+      return data.keys().hasAll(['id', 'uid', 'familyId', 'displayName', 'role', 'inviteCode', 'emailInviteId', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'familyId', 'displayName', 'role', 'inviteCode', 'emailInviteId', 'joinedAt', 'updatedAt'])
+        && data.id == key
+        && data.id == memberKey(data.familyId, data.uid)
+        && isValidId(data.uid)
+        && isValidId(data.familyId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role is string && data.role in ['owner', 'member', 'readonly']
+        && data.inviteCode is string && data.inviteCode.size() <= 24
+        && (data.inviteCode == '' || isValidInviteCodeStr(data.inviteCode))
+        && data.emailInviteId is string && data.emailInviteId.size() <= 128
+        && (data.emailInviteId == '' || isValidId(data.emailInviteId))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, txId) {
+      return data.keys().hasAll([
+          'id', 'familyId', 'type', 'amount', 'category', 'partyName',
+          'paymentMode', 'note', 'date', 'settled', 'orderId', 'invoiceId',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'familyId', 'type', 'amount', 'category', 'partyName',
+          'paymentMode', 'note', 'date', 'settled', 'orderId', 'invoiceId',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == txId && isValidId(data.id)
+        && isValidId(data.familyId)
+        && data.type is string && data.type in ['income', 'expense', 'udhar_given', 'udhar_received']
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0 && data.amount <= 1000000000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.partyName is string && data.partyName.size() <= 80
+        && data.paymentMode is string && data.paymentMode in ['cash', 'upi', 'bank', 'card', 'razorpay']
+        && data.note is string && data.note.size() <= 300
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.settled is bool
+        && data.orderId is string && data.orderId.size() <= 128
+        && (data.orderId == '' || isValidId(data.orderId))
+        && data.invoiceId is string && data.invoiceId.size() <= 128
+        && (data.invoiceId == '' || isValidId(data.invoiceId))
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBudget(data, budgetId) {
+      return data.keys().hasAll(['id', 'familyId', 'category', 'monthlyLimit', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'familyId', 'category', 'monthlyLimit', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.id == budgetId && isValidId(data.id)
+        && isValidId(data.familyId)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (data.monthlyLimit is int || data.monthlyLimit is float)
+        && data.monthlyLimit > 0 && data.monthlyLimit <= 1000000000
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShop(data, shopId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'ownerName', 'phone', 'address', 'city', 'category', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'ownerName', 'phone', 'address', 'city', 'category', 'isActive', 'createdAt', 'updatedAt'])
+        && data.id == shopId && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 200
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroceryList(data, listId) {
+      return data.keys().hasAll(['id', 'familyId', 'name', 'preferredShopId', 'preferredShopName', 'isTemplate', 'itemCount', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'familyId', 'name', 'preferredShopId', 'preferredShopName', 'isTemplate', 'itemCount', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == listId && isValidId(data.id)
+        && isValidId(data.familyId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.preferredShopId is string && data.preferredShopId.size() <= 128
+        && (data.preferredShopId == '' || isValidId(data.preferredShopId))
+        && data.preferredShopName is string && data.preferredShopName.size() <= 80
+        && data.isTemplate is bool
+        && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 500
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroceryItem(data, itemId) {
+      return data.keys().hasAll(['id', 'listId', 'familyId', 'name', 'category', 'quantity', 'unit', 'isFavourite', 'purchaseCount', 'note', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'listId', 'familyId', 'name', 'category', 'quantity', 'unit', 'isFavourite', 'purchaseCount', 'note', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == itemId && isValidId(data.id)
+        && isValidId(data.listId)
+        && isValidId(data.familyId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (data.quantity is int || data.quantity is float) && data.quantity > 0 && data.quantity <= 10000
+        && data.unit is string && data.unit in ['kg', 'gram', 'litre', 'ml', 'packet', 'piece', 'dozen']
+        && data.isFavourite is bool
+        && data.purchaseCount is int && data.purchaseCount >= 0 && data.purchaseCount <= 100000
+        && data.note is string && data.note.size() <= 200
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'familyId', 'familyName', 'listId', 'listName',
+          'shopkeeperId', 'shopId', 'shopName', 'status',
+          'paymentMethod', 'paymentStatus', 'subtotal', 'extraCharges',
+          'grandTotal', 'itemCount', 'notes', 'activeCodeHash',
+          'activeCodePreview', 'expenseTxId', 'invoiceId',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'familyId', 'familyName', 'listId', 'listName',
+          'shopkeeperId', 'shopId', 'shopName', 'status',
+          'paymentMethod', 'paymentStatus', 'subtotal', 'extraCharges',
+          'grandTotal', 'itemCount', 'notes', 'activeCodeHash',
+          'activeCodePreview', 'expenseTxId', 'invoiceId',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == orderId && isValidId(data.id)
+        && isValidId(data.familyId)
+        && data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 80
+        && data.listId is string && data.listId.size() <= 128
+        && data.listName is string && data.listName.size() >= 1 && data.listName.size() <= 80
+        && data.shopkeeperId is string && data.shopkeeperId.size() <= 128
+        && (data.shopkeeperId == '' || isValidId(data.shopkeeperId))
+        && data.shopId is string && data.shopId.size() <= 128
+        && (data.shopId == '' || isValidId(data.shopId))
+        && data.shopName is string && data.shopName.size() <= 80
+        && data.status is string && data.status in [
+          'draft', 'shared', 'accepted', 'quotation_ready', 'awaiting_customer_approval',
+          'approved', 'rejected', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled'
+        ]
+        && data.paymentMethod is string && data.paymentMethod in ['unset', 'cod', 'razorpay']
+        && data.paymentStatus is string && data.paymentStatus in ['unpaid', 'pending', 'paid', 'failed']
+        && (data.subtotal is int || data.subtotal is float) && data.subtotal >= 0 && data.subtotal <= 100000000
+        && (data.extraCharges is int || data.extraCharges is float) && data.extraCharges >= 0 && data.extraCharges <= 1000000
+        && (data.grandTotal is int || data.grandTotal is float) && data.grandTotal >= 0 && data.grandTotal <= 101000000
+        && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 500
+        && data.notes is string && data.notes.size() <= 300
+        && data.activeCodeHash is string && (data.activeCodeHash == '' || isValidHash(data.activeCodeHash))
+        && data.activeCodePreview is string && data.activeCodePreview.size() <= 32
+        && data.expenseTxId is string && data.expenseTxId.size() <= 128
+        && data.invoiceId is string && data.invoiceId.size() <= 128
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItem(data, orderId, itemId) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'familyId', 'name', 'category',
+          'requestedQty', 'availableQty', 'unit', 'unitPrice', 'totalPrice',
+          'availability', 'alternativeName', 'alternativePrice',
+          'alternativeAccepted', 'note', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'familyId', 'name', 'category',
+          'requestedQty', 'availableQty', 'unit', 'unitPrice', 'totalPrice',
+          'availability', 'alternativeName', 'alternativePrice',
+          'alternativeAccepted', 'note', 'updatedAt'
+        ])
+        && data.id == itemId && isValidId(data.id)
+        && data.orderId == orderId && isValidId(data.orderId)
+        && isValidId(data.familyId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (data.requestedQty is int || data.requestedQty is float) && data.requestedQty > 0 && data.requestedQty <= 10000
+        && (data.availableQty is int || data.availableQty is float) && data.availableQty >= 0 && data.availableQty <= 10000
+        && data.unit is string && data.unit in ['kg', 'gram', 'litre', 'ml', 'packet', 'piece', 'dozen']
+        && (data.unitPrice is int || data.unitPrice is float) && data.unitPrice >= 0 && data.unitPrice <= 1000000
+        && (data.totalPrice is int || data.totalPrice is float) && data.totalPrice >= 0 && data.totalPrice <= 100000000
+        && data.availability is string && data.availability in ['pending', 'available', 'unavailable', 'partial']
+        && data.alternativeName is string && data.alternativeName.size() <= 80
+        && (data.alternativePrice is int || data.alternativePrice is float) && data.alternativePrice >= 0 && data.alternativePrice <= 1000000
+        && data.alternativeAccepted is bool
+        && data.note is string && data.note.size() <= 200
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderHistory(data, eventId) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'action', 'detail', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorName', 'action', 'detail', 'createdAt'])
+        && data.id == eventId && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 60
+        && data.detail is string && data.detail.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrderCode(data, codeHash) {
+      return data.keys().hasAll([
+          'codeHash', 'orderId', 'familyId', 'codePreview',
+          'active', 'usedCount', 'maxUses', 'redeemedBy',
+          'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'codeHash', 'orderId', 'familyId', 'codePreview',
+          'active', 'usedCount', 'maxUses', 'redeemedBy',
+          'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.codeHash == codeHash && isValidHash(data.codeHash)
+        && isValidId(data.orderId)
+        && isValidId(data.familyId)
+        && data.codePreview is string && data.codePreview.size() <= 32
+        && data.active is bool
+        && data.usedCount is int && data.usedCount >= 0 && data.usedCount <= 10
+        && data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 5
+        && data.redeemedBy is string && data.redeemedBy.size() <= 128
+        && (data.redeemedBy == '' || isValidId(data.redeemedBy))
+        && data.expiresAt is timestamp
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'familyId', 'shopkeeperId', 'method',
+          'amount', 'currency', 'status', 'razorpayOrderId',
+          'razorpayPaymentId', 'verificationRef', 'mode', 'recordedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'familyId', 'shopkeeperId', 'method',
+          'amount', 'currency', 'status', 'razorpayOrderId',
+          'razorpayPaymentId', 'verificationRef', 'mode', 'recordedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == paymentId && isValidId(data.id)
+        && isValidId(data.orderId)
+        && isValidId(data.familyId)
+        && isValidId(data.shopkeeperId)
+        && data.method is string && data.method in ['cod', 'razorpay']
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 101000000
+        && data.currency == 'INR'
+        && data.status is string && data.status in ['pending', 'paid', 'failed']
+        && data.razorpayOrderId is string && data.razorpayOrderId.size() <= 128
+        && data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128
+        && data.verificationRef is string && data.verificationRef.size() <= 128
+        && data.mode is string && data.mode in ['cod', 'test', 'live', 'sandbox_simulation']
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data, invoiceId) {
+      return data.keys().hasAll([
+          'id', 'invoiceNumber', 'orderId', 'familyId', 'familyName',
+          'shopkeeperId', 'shopId', 'shopName', 'shopAddress', 'shopPhone',
+          'subtotal', 'extraCharges', 'grandTotal', 'paymentMethod',
+          'paymentStatus', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'orderId', 'familyId', 'familyName',
+          'shopkeeperId', 'shopId', 'shopName', 'shopAddress', 'shopPhone',
+          'subtotal', 'extraCharges', 'grandTotal', 'paymentMethod',
+          'paymentStatus', 'createdAt'
+        ])
+        && data.id == invoiceId && isValidId(data.id)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 40
+        && isValidId(data.orderId)
+        && isValidId(data.familyId)
+        && data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 80
+        && isValidId(data.shopkeeperId)
+        && data.shopId is string && data.shopId.size() <= 128
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80
+        && data.shopAddress is string && data.shopAddress.size() <= 200
+        && data.shopPhone is string && data.shopPhone.size() <= 24
+        && (data.subtotal is int || data.subtotal is float) && data.subtotal >= 0 && data.subtotal <= 100000000
+        && (data.extraCharges is int || data.extraCharges is float) && data.extraCharges >= 0 && data.extraCharges <= 1000000
+        && (data.grandTotal is int || data.grandTotal is float) && data.grandTotal >= 0 && data.grandTotal <= 101000000
+        && data.paymentMethod is string && data.paymentMethod in ['cod', 'razorpay']
+        && data.paymentStatus is string && data.paymentStatus in ['pending', 'paid', 'failed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll([
+          'id', 'recipientUid', 'familyId', 'orderId',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'type', 'read', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'recipientUid', 'familyId', 'orderId',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'type', 'read', 'createdBy', 'createdAt'
+        ])
+        && data.id == notifId && isValidId(data.id)
+        && isValidId(data.recipientUid)
+        && data.familyId is string && data.familyId.size() <= 128
+        && data.orderId is string && data.orderId.size() <= 128
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 120
+        && data.titleHi is string && data.titleHi.size() >= 1 && data.titleHi.size() <= 120
+        && data.bodyEn is string && data.bodyEn.size() >= 1 && data.bodyEn.size() <= 300
+        && data.bodyHi is string && data.bodyHi.size() >= 1 && data.bodyHi.size() <= 300
+        && data.type is string && data.type in ['order', 'quotation', 'status', 'payment', 'family', 'system']
+        && data.read is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'familyId', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'familyId', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.id == logId && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && data.familyId is string && data.familyId.size() <= 128
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 60
+        && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInviteCodeDoc(data, codeId) {
+      return data.keys().hasAll(['code', 'familyId', 'familyName', 'defaultRole', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'familyId', 'familyName', 'defaultRole', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.code == codeId && isValidInviteCodeStr(data.code)
+        && isValidId(data.familyId)
+        && data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 80
+        && data.defaultRole is string && data.defaultRole in ['member', 'readonly']
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id', 'familyId', 'familyName', 'familyOwnerId', 'invitedEmail',
+          'role', 'status', 'invitedBy', 'acceptedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'familyId', 'familyName', 'familyOwnerId', 'invitedEmail',
+          'role', 'status', 'invitedBy', 'acceptedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == inviteId && isValidId(data.id)
+        && isValidId(data.familyId)
+        && data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 80
+        && isValidId(data.familyOwnerId)
+        && data.invitedEmail is string && data.invitedEmail.size() >= 3 && data.invitedEmail.size() <= 160
+        && data.invitedEmail == data.invitedEmail.lower()
+        && data.role is string && data.role in ['member', 'readonly']
+        && data.status is string && data.status in ['pending', 'accepted', 'revoked']
+        && isValidId(data.invitedBy)
+        && data.acceptedBy is string && (data.acceptedBy == '' || isValidId(data.acceptedBy))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admins registry (read-only self-check; managed outside client)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isOwner(adminUid);
+      allow list, write: if false;
+    }
+
+    // 2. Users (owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().accountType != 'admin' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().accountType != 'admin' || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'accountType', 'activeFamilyId', 'shopId', 'language', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/info {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().email == request.auth.token.email.lower()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().email == request.auth.token.email.lower()
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // 3. Families
+    match /families/{familyId} {
+      allow get: if isValidId(familyId) && (isFamilyMember(familyId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(familyId)
+        && isVerifiedUser()
+        && isValidFamily(incoming(), familyId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(memberDocPath(familyId, request.auth.uid))
+        && getAfter(memberDocPath(familyId, request.auth.uid)).data.role == 'owner';
+      allow update: if isValidId(familyId)
+        && isVerifiedUser()
+        && isValidFamily(incoming(), familyId)
+        && (isFamilyOwner(familyId) || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'monthlyBudget', 'preferredShopId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['inviteCode', 'updatedAt'])
+        );
+      allow delete: if isValidId(familyId) && (isFamilyOwner(familyId) || isAdmin());
+    }
+
+    // 4. Flat Normalized Family Members (keyed by familyId_uid)
+    match /familyMembers/{key} {
+      allow get: if isValidId(key) && isVerifiedUser() && (
+        resource.data.uid == request.auth.uid
+        || isFamilyMember(resource.data.familyId)
+        || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.uid == request.auth.uid
+        || isFamilyMember(resource.data.familyId)
+        || isAdmin()
+      );
+      allow create: if isValidId(key)
+        && isVerifiedUser()
+        && isValidFamilyMember(incoming(), key)
+        && incoming().uid == request.auth.uid
+        && incoming().joinedAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Founder creating family atomically
+          (
+            incoming().role == 'owner'
+            && incoming().inviteCode == ''
+            && incoming().emailInviteId == ''
+            && getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerId == request.auth.uid
+          )
+          ||
+          // Joining via active invitation code
+          (
+            incoming().role in ['member', 'readonly']
+            && incoming().inviteCode != ''
+            && incoming().emailInviteId == ''
+            && exists(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode))
+            && get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.active == true
+            && get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.familyId == incoming().familyId
+            && incoming().role == get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.defaultRole
+          )
+          ||
+          // Joining via pending email invitation
+          (
+            incoming().role in ['member', 'readonly']
+            && incoming().emailInviteId != ''
+            && incoming().inviteCode == ''
+            && exists(/databases/$(database)/documents/emailInvites/$(incoming().emailInviteId))
+            && get(/databases/$(database)/documents/emailInvites/$(incoming().emailInviteId)).data.status == 'pending'
+            && get(/databases/$(database)/documents/emailInvites/$(incoming().emailInviteId)).data.familyId == incoming().familyId
+            && get(/databases/$(database)/documents/emailInvites/$(incoming().emailInviteId)).data.invitedEmail == request.auth.token.email.lower()
+            && incoming().role == get(/databases/$(database)/documents/emailInvites/$(incoming().emailInviteId)).data.role
+            && getAfter(/databases/$(database)/documents/emailInvites/$(incoming().emailInviteId)).data.status == 'accepted'
+          )
+        );
+      allow update: if isValidId(key)
+        && isVerifiedUser()
+        && isValidFamilyMember(incoming(), key)
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().familyId == existing().familyId
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().updatedAt == request.time
+        && (
+          (isFamilyOwner(existing().familyId) && existing().uid != request.auth.uid && incoming().role in ['member', 'readonly'] && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+          || (existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(key) && isVerifiedUser() && (
+        (isFamilyOwner(existing().familyId) && existing().uid != request.auth.uid)
+        || (existing().uid == request.auth.uid && existing().role != 'owner')
+        || isAdmin()
+      );
+    }
+
+    // 5. Transactions (strict family isolation + idempotent auto-order expense creation)
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow list: if isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow create: if isValidId(txId)
+        && isVerifiedUser()
+        && isValidTransaction(incoming(), txId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Standard family contributor write
+          isFamilyContributor(incoming().familyId)
+          ||
+          // Atomic auto-expense triggered by authorized shopkeeper confirming COD collection on a delivered order
+          (
+            incoming().orderId != ''
+            && txId == ('auto_order_' + incoming().orderId)
+            && incoming().type == 'expense'
+            && incoming().settled == true
+            && get(orderDocPath(incoming().orderId)).data.shopkeeperId == request.auth.uid
+            && get(orderDocPath(incoming().orderId)).data.familyId == incoming().familyId
+            && get(orderDocPath(incoming().orderId)).data.grandTotal == incoming().amount
+            && getAfter(orderDocPath(incoming().orderId)).data.paymentStatus == 'paid'
+          )
+        );
+      allow update: if isValidId(txId)
+        && isVerifiedUser()
+        && isValidTransaction(incoming(), txId)
+        && incoming().id == existing().id
+        && incoming().familyId == existing().familyId
+        && incoming().orderId == existing().orderId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdByName == existing().createdByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isFamilyOwner(existing().familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'category', 'partyName', 'paymentMode', 'note', 'date', 'settled', 'invoiceId', 'updatedAt']))
+          || (isFamilyContributor(existing().familyId) && existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'category', 'partyName', 'paymentMode', 'note', 'date', 'settled', 'invoiceId', 'updatedAt']))
+          || (isFamilyContributor(existing().familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['settled', 'updatedAt']))
+        );
+      allow delete: if isValidId(txId) && isVerifiedUser() && (
+        isFamilyOwner(existing().familyId)
+        || (isFamilyContributor(existing().familyId) && existing().createdBy == request.auth.uid)
+        || isAdmin()
+      );
+    }
+
+    // 6. Budgets
+    match /budgets/{budgetId} {
+      allow get: if isValidId(budgetId) && isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow list: if isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow create: if isValidId(budgetId)
+        && isVerifiedUser()
+        && isValidBudget(incoming(), budgetId)
+        && isFamilyContributor(incoming().familyId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(budgetId)
+        && isVerifiedUser()
+        && isValidBudget(incoming(), budgetId)
+        && isFamilyContributor(existing().familyId)
+        && incoming().id == existing().id
+        && incoming().familyId == existing().familyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'monthlyLimit', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(budgetId) && isVerifiedUser() && isFamilyContributor(existing().familyId);
+    }
+
+    // 7. Shops (verified users can browse shops; only owner/admin can mutate)
+    match /shops/{shopId} {
+      allow get: if isValidId(shopId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(shopId)
+        && isVerifiedUser()
+        && isValidShop(incoming(), shopId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(shopId)
+        && isVerifiedUser()
+        && isValidShop(incoming(), shopId)
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerName', 'phone', 'address', 'city', 'category', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(shopId) && isAdmin();
+    }
+
+    // 8. Grocery Lists
+    match /groceryLists/{listId} {
+      allow get: if isValidId(listId) && isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow list: if isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow create: if isValidId(listId)
+        && isVerifiedUser()
+        && isValidGroceryList(incoming(), listId)
+        && isFamilyContributor(incoming().familyId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listId)
+        && isVerifiedUser()
+        && isValidGroceryList(incoming(), listId)
+        && isFamilyContributor(existing().familyId)
+        && incoming().id == existing().id
+        && incoming().familyId == existing().familyId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'preferredShopId', 'preferredShopName', 'isTemplate', 'itemCount', 'updatedAt']);
+      allow delete: if isValidId(listId) && isVerifiedUser() && isFamilyContributor(existing().familyId);
+    }
+
+    // 9. Grocery Items
+    match /groceryItems/{itemId} {
+      allow get: if isValidId(itemId) && isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow list: if isVerifiedUser() && (isFamilyMember(resource.data.familyId) || isAdmin());
+      allow create: if isValidId(itemId)
+        && isVerifiedUser()
+        && isValidGroceryItem(incoming(), itemId)
+        && isFamilyContributor(incoming().familyId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId)
+        && isVerifiedUser()
+        && isValidGroceryItem(incoming(), itemId)
+        && isFamilyContributor(existing().familyId)
+        && incoming().id == existing().id
+        && incoming().familyId == existing().familyId
+        && incoming().listId == existing().listId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'unit', 'isFavourite', 'purchaseCount', 'note', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isVerifiedUser() && isFamilyContributor(existing().familyId);
+    }
+
+    // 10. Orders (strictly isolated to family members, the explicitly authorized shopkeeper, or admin)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerifiedUser() && (
+        isFamilyMember(resource.data.familyId)
+        || resource.data.shopkeeperId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin()
+        || resource.data.shopkeeperId == request.auth.uid
+        || isFamilyMember(resource.data.familyId)
+      );
+      allow create: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidOrder(incoming(), orderId)
+        && isFamilyContributor(incoming().familyId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().shopkeeperId == ''
+        && incoming().status in ['draft', 'shared']
+        && incoming().paymentStatus == 'unpaid'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidOrder(incoming(), orderId)
+        && incoming().id == existing().id
+        && incoming().familyId == existing().familyId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Family contributor shares/revokes code, approves/rejects quote, cancels, or records payment/invoice
+          (
+            isFamilyContributor(existing().familyId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'notes', 'activeCodeHash', 'activeCodePreview',
+              'paymentMethod', 'paymentStatus', 'expenseTxId', 'invoiceId',
+              'subtotal', 'extraCharges', 'grandTotal', 'updatedAt'
+            ])
+          )
+          ||
+          // Action B: Shopkeeper atomically redeems a valid, unexpired, active orderCode hash
+          (
+            existing().shopkeeperId == ''
+            && existing().status == 'shared'
+            && existing().activeCodeHash != ''
+            && incoming().shopkeeperId == request.auth.uid
+            && incoming().status == 'accepted'
+            && getAfter(/databases/$(database)/documents/orderCodes/$(existing().activeCodeHash)).data.redeemedBy == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orderCodes/$(existing().activeCodeHash)).data.usedCount == get(/databases/$(database)/documents/orderCodes/$(existing().activeCodeHash)).data.usedCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['shopkeeperId', 'shopId', 'shopName', 'status', 'updatedAt'])
+          )
+          ||
+          // Action C: Authorized shopkeeper submits quotation or advances fulfillment / COD payment confirmation (cannot self-approve)
+          (
+            existing().shopkeeperId == request.auth.uid
+            && incoming().shopkeeperId == existing().shopkeeperId
+            && incoming().status in ['accepted', 'quotation_ready', 'awaiting_customer_approval', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled']
+            && (incoming().status != 'preparing' || existing().status in ['approved', 'preparing'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'subtotal', 'extraCharges', 'grandTotal', 'notes',
+              'paymentStatus', 'expenseTxId', 'invoiceId', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(orderId) && isVerifiedUser() && (
+        (isFamilyContributor(existing().familyId) && existing().status == 'draft')
+        || isAdmin()
+      );
+
+      // 10a. Order Items & Quotation Details
+      match /items/{itemId} {
+        allow get, list: if isValidId(orderId) && isVerifiedUser() && (
+          isOrderFamilyMember(orderId) || isOrderShopkeeper(orderId) || isAdmin()
+        );
+        allow create: if isValidId(orderId) && isValidId(itemId)
+          && isVerifiedUser()
+          && isValidOrderItem(incoming(), orderId, itemId)
+          && isOrderFamilyContributor(orderId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orderId) && isValidId(itemId)
+          && isVerifiedUser()
+          && isValidOrderItem(incoming(), orderId, itemId)
+          && incoming().id == existing().id
+          && incoming().orderId == existing().orderId
+          && incoming().familyId == existing().familyId
+          && incoming().updatedAt == request.time
+          && (
+            (isOrderShopkeeper(orderId) && incoming().diff(existing()).affectedKeys().hasOnly(['availableQty', 'unitPrice', 'totalPrice', 'availability', 'alternativeName', 'alternativePrice', 'note', 'updatedAt']))
+            || (isOrderFamilyContributor(orderId) && incoming().diff(existing()).affectedKeys().hasOnly(['alternativeAccepted', 'requestedQty', 'note', 'updatedAt']))
+          );
+        allow delete: if isValidId(orderId) && isValidId(itemId) && isOrderFamilyContributor(orderId);
+      }
+
+      // 10b. Order Activity History
+      match /history/{eventId} {
+        allow get, list: if isValidId(orderId) && isVerifiedUser() && (
+          isOrderFamilyMember(orderId) || isOrderShopkeeper(orderId) || isAdmin()
+        );
+        allow create: if isValidId(orderId) && isValidId(eventId)
+          && isVerifiedUser()
+          && isValidOrderHistory(incoming(), eventId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isOrderFamilyMember(orderId) || isOrderShopkeeper(orderId));
+        allow update, delete: if false;
+      }
+    }
+
+    // 11. Order Sharing Codes (keyed by SHA-256 hash; raw code never stored)
+    match /orderCodes/{codeHash} {
+      allow get: if isValidHash(codeHash) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.createdBy == request.auth.uid || isAdmin());
+      allow create: if isValidHash(codeHash)
+        && isVerifiedUser()
+        && isValidOrderCode(incoming(), codeHash)
+        && isFamilyContributor(incoming().familyId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().usedCount == 0
+        && incoming().redeemedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidHash(codeHash)
+        && isVerifiedUser()
+        && isValidOrderCode(incoming(), codeHash)
+        && incoming().codeHash == existing().codeHash
+        && incoming().orderId == existing().orderId
+        && incoming().familyId == existing().familyId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Family revokes the code
+          (
+            isFamilyContributor(existing().familyId)
+            && incoming().active == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+          )
+          ||
+          // Action B: Shopkeeper atomic single-use redemption (checks expiry + maxUses + updates order in same batch)
+          (
+            existing().active == true
+            && existing().usedCount < existing().maxUses
+            && existing().expiresAt > request.time
+            && incoming().usedCount == existing().usedCount + 1
+            && incoming().redeemedBy == request.auth.uid
+            && incoming().active == (incoming().usedCount < existing().maxUses)
+            && getAfter(orderDocPath(existing().orderId)).data.shopkeeperId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'usedCount', 'redeemedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidHash(codeHash) && isVerifiedUser() && (isFamilyContributor(existing().familyId) || isAdmin());
+    }
+
+    // 12. Payments
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isVerifiedUser() && (
+        isFamilyMember(resource.data.familyId)
+        || resource.data.shopkeeperId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin()
+        || resource.data.shopkeeperId == request.auth.uid
+        || isFamilyMember(resource.data.familyId)
+      );
+      allow create: if isValidId(paymentId)
+        && isVerifiedUser()
+        && isValidPayment(incoming(), paymentId)
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isFamilyContributor(incoming().familyId)
+          || incoming().shopkeeperId == request.auth.uid
+        );
+      allow update: if isValidId(paymentId)
+        && isVerifiedUser()
+        && isValidPayment(incoming(), paymentId)
+        && incoming().id == existing().id
+        && incoming().orderId == existing().orderId
+        && incoming().familyId == existing().familyId
+        && incoming().shopkeeperId == existing().shopkeeperId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isFamilyContributor(existing().familyId)
+          || existing().shopkeeperId == request.auth.uid
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'razorpayPaymentId', 'verificationRef', 'recordedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 13. Invoices (immutable after creation)
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isVerifiedUser() && (
+        isFamilyMember(resource.data.familyId)
+        || resource.data.shopkeeperId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin()
+        || resource.data.shopkeeperId == request.auth.uid
+        || isFamilyMember(resource.data.familyId)
+      );
+      allow create: if isValidId(invoiceId)
+        && isVerifiedUser()
+        && isValidInvoice(incoming(), invoiceId)
+        && incoming().createdAt == request.time
+        && (
+          isFamilyContributor(incoming().familyId)
+          || incoming().shopkeeperId == request.auth.uid
+        );
+      allow update: if isValidId(invoiceId)
+        && isVerifiedUser()
+        && isValidInvoice(incoming(), invoiceId)
+        && incoming().id == existing().id
+        && incoming().orderId == existing().orderId
+        && incoming().familyId == existing().familyId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isFamilyContributor(existing().familyId)
+          || existing().shopkeeperId == request.auth.uid
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus']);
+      allow delete: if false;
+    }
+
+    // 14. Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(notifId)
+        && isVerifiedUser()
+        && isValidNotification(incoming(), notifId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notifId)
+        && isVerifiedUser()
+        && isValidNotification(incoming(), notifId)
+        && existing().recipientUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notifId) && isVerifiedUser() && existing().recipientUid == request.auth.uid;
+    }
+
+    // 15. Audit Logs (append-only)
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin() || (isVerifiedUser() && resource.data.familyId != '' && isFamilyOwner(resource.data.familyId));
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 16. Family Invite Codes
+    match /inviteCodes/{codeId} {
+      allow get: if isValidInviteCodeStr(codeId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.createdBy == request.auth.uid || isAdmin());
+      allow create: if isValidInviteCodeStr(codeId)
+        && isVerifiedUser()
+        && isValidInviteCodeDoc(incoming(), codeId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isFamilyOwner(incoming().familyId)
+          || getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerId == request.auth.uid
+        );
+      allow update: if isValidInviteCodeStr(codeId)
+        && isVerifiedUser()
+        && isValidInviteCodeDoc(incoming(), codeId)
+        && isFamilyOwner(existing().familyId)
+        && incoming().code == existing().code
+        && incoming().familyId == existing().familyId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'defaultRole', 'updatedAt']);
+      allow delete: if isValidInviteCodeStr(codeId) && isVerifiedUser() && (isFamilyOwner(existing().familyId) || isAdmin());
+    }
+
+    // 17. Direct Email Invites
+    match /emailInvites/{inviteId} {
+      allow get, list: if isVerifiedUser() && (
+        resource.data.invitedEmail == request.auth.token.email.lower()
+        || resource.data.familyOwnerId == request.auth.uid
+        || isAdmin()
+      );
+      allow create: if isValidId(inviteId)
+        && isVerifiedUser()
+        && isValidEmailInvite(incoming(), inviteId)
+        && incoming().invitedBy == request.auth.uid
+        && incoming().familyOwnerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().acceptedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isFamilyOwner(incoming().familyId);
+      allow update: if isValidId(inviteId)
+        && isVerifiedUser()
+        && isValidEmailInvite(incoming(), inviteId)
+        && existing().status == 'pending'
+        && incoming().id == existing().id
+        && incoming().familyId == existing().familyId
+        && incoming().familyName == existing().familyName
+        && incoming().familyOwnerId == existing().familyOwnerId
+        && incoming().invitedEmail == existing().invitedEmail
+        && incoming().role == existing().role
+        && incoming().invitedBy == existing().invitedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().invitedEmail == request.auth.token.email.lower()
+            && incoming().status == 'accepted'
+            && incoming().acceptedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedBy', 'updatedAt'])
+            && existsAfter(memberDocPath(existing().familyId, request.auth.uid)))
+          ||
+          (isFamilyOwner(existing().familyId)
+            && incoming().status == 'revoked'
+            && incoming().acceptedBy == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(inviteId) && isVerifiedUser() && isFamilyOwner(existing().familyId);
+    }
+  }
+}

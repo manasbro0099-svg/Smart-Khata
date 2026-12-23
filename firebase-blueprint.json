@@ -1,0 +1,324 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user workspace profile (no PII email stored here).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountType": { "type": "string", "enum": ["family", "shopkeeper", "admin"] },
+        "activeFamilyId": { "type": "string", "maxLength": 128 },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "accountType", "activeFamilyId", "shopId", "language", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing user email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Household account with isolated financial and grocery records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["INR", "USD"] },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monthlyBudget": { "type": "number" },
+        "preferredShopId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "currency", "inviteCode", "ownerId", "monthlyBudget", "preferredShopId", "createdAt", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Flat normalized household membership record keyed by familyId_uid.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "member", "readonly"] },
+        "inviteCode": { "type": "string", "maxLength": 24 },
+        "emailInviteId": { "type": "string", "maxLength": 128 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "familyId", "displayName", "role", "inviteCode", "emailInviteId", "joinedAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Household financial transaction (income, expense, udhar).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense", "udhar_given", "udhar_received"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "partyName": { "type": "string", "maxLength": 80 },
+        "paymentMode": { "type": "string", "enum": ["cash", "upi", "bank", "card", "razorpay"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "settled": { "type": "boolean" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "familyId", "type", "amount", "category", "partyName", "paymentMode", "note", "date", "settled", "orderId", "invoiceId", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Local grocery shopkeeper storefront profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "address": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "ownerName", "phone", "address", "city", "category", "isActive", "createdAt", "updatedAt"]
+    },
+    "GroceryList": {
+      "title": "GroceryList",
+      "description": "Reusable household grocery list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "preferredShopId": { "type": "string", "maxLength": 128 },
+        "preferredShopName": { "type": "string", "maxLength": 80 },
+        "isTemplate": { "type": "boolean" },
+        "itemCount": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "familyId", "name", "preferredShopId", "preferredShopName", "isTemplate", "itemCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "Item inside a household grocery list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "enum": ["kg", "gram", "litre", "ml", "packet", "piece", "dozen"] },
+        "isFavourite": { "type": "boolean" },
+        "purchaseCount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listId", "familyId", "name", "category", "quantity", "unit", "isFavourite", "purchaseCount", "note", "createdBy", "createdAt", "updatedAt"]
+    },
+    "GroceryListPhoto": {
+      "title": "GroceryListPhoto",
+      "description": "Optional private family-only reference photo attached to a grocery list (never visible to shopkeepers).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 600000 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listId", "familyId", "mimeType", "dataUrl", "uploadedBy", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Grocery order connecting a family and an authorized shopkeeper.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "listId": { "type": "string", "maxLength": 128 },
+        "listName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shopkeeperId": { "type": "string", "maxLength": 128 },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "maxLength": 80 },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "shared", "accepted", "quotation_ready", "awaiting_customer_approval", "approved", "rejected", "preparing", "ready", "out_for_delivery", "delivered", "cancelled"]
+        },
+        "paymentMethod": { "type": "string", "enum": ["unset", "cod", "razorpay"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "pending", "paid", "failed"] },
+        "subtotal": { "type": "number" },
+        "extraCharges": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "itemCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "activeCodeHash": { "type": "string", "maxLength": 64 },
+        "activeCodePreview": { "type": "string", "maxLength": 32 },
+        "expenseTxId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "familyId", "familyName", "listId", "listName", "shopkeeperId", "shopId", "shopName", "status", "paymentMethod", "paymentStatus", "subtotal", "extraCharges", "grandTotal", "itemCount", "notes", "activeCodeHash", "activeCodePreview", "expenseTxId", "invoiceId", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "OrderCode": {
+      "title": "OrderCode",
+      "description": "Hashed temporary order-sharing code for atomic shopkeeper redemption.",
+      "type": "object",
+      "properties": {
+        "codeHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "codePreview": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "usedCount": { "type": "number" },
+        "maxUses": { "type": "number" },
+        "redeemedBy": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeHash", "orderId", "familyId", "codePreview", "active", "usedCount", "maxUses", "redeemedBy", "expiresAt", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment record for COD or server-verified Razorpay order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shopkeeperId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "method": { "type": "string", "enum": ["cod", "razorpay"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": { "type": "string", "enum": ["pending", "paid", "failed"] },
+        "razorpayOrderId": { "type": "string", "maxLength": 128 },
+        "razorpayPaymentId": { "type": "string", "maxLength": 128 },
+        "verificationRef": { "type": "string", "maxLength": 128 },
+        "mode": { "type": "string", "enum": ["cod", "test", "live", "sandbox_simulation"] },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "familyId", "shopkeeperId", "method", "amount", "currency", "status", "razorpayOrderId", "razorpayPaymentId", "verificationRef", "mode", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Digital invoice generated for a settled/delivered grocery order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shopkeeperId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shopAddress": { "type": "string", "maxLength": 200 },
+        "shopPhone": { "type": "string", "maxLength": 24 },
+        "subtotal": { "type": "number" },
+        "extraCharges": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cod", "razorpay"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceNumber", "orderId", "familyId", "familyName", "shopkeeperId", "shopId", "shopName", "shopAddress", "shopPhone", "subtotal", "extraCharges", "grandTotal", "paymentMethod", "paymentStatus", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Bilingual in-app notification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "titleHi": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bodyEn": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "bodyHi": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "type": { "type": "string", "enum": ["order", "quotation", "status", "payment", "family", "system"] },
+        "read": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "familyId", "orderId", "titleEn", "titleHi", "bodyEn", "bodyHi", "type", "read", "createdBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Security and activity audit trail for important actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "familyId", "action", "targetType", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User workspace profile." },
+    "/users/{userId}/private/info": { "schema": { "$ref": "#/entities/UserPrivateInfo" }, "description": "Private PII." },
+    "/families/{familyId}": { "schema": { "$ref": "#/entities/Family" }, "description": "Household account." },
+    "/familyMembers/{memberKey}": { "schema": { "$ref": "#/entities/FamilyMember" }, "description": "Household membership & RBAC." },
+    "/transactions/{transactionId}": { "schema": { "$ref": "#/entities/Transaction" }, "description": "Household ledger entries." },
+    "/budgets/{budgetId}": { "schema": { "$ref": "#/entities/Family" }, "description": "Monthly category budgets." },
+    "/shops/{shopId}": { "schema": { "$ref": "#/entities/Shop" }, "description": "Registered local shops." },
+    "/groceryLists/{listId}": { "schema": { "$ref": "#/entities/GroceryList" }, "description": "Family grocery lists." },
+    "/groceryItems/{itemId}": { "schema": { "$ref": "#/entities/GroceryItem" }, "description": "Items in grocery lists." },
+    "/groceryListPhotos/{listId}": { "schema": { "$ref": "#/entities/GroceryListPhoto" }, "description": "Private family-only grocery list reference photos." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Shared grocery orders." },
+    "/orders/{orderId}/items/{itemId}": { "schema": { "$ref": "#/entities/GroceryItem" }, "description": "Order line items & shopkeeper quotations." },
+    "/orders/{orderId}/history/{eventId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Order activity timeline." },
+    "/orderCodes/{codeHash}": { "schema": { "$ref": "#/entities/OrderCode" }, "description": "Hashed order sharing codes." },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Order payments." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User notifications." },
+    "/invoices/{invoiceId}": { "schema": { "$ref": "#/entities/Invoice" }, "description": "Digital order invoices." },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Audit logs." },
+    "/inviteCodes/{codeId}": { "schema": { "$ref": "#/entities/Family" }, "description": "Family invite codes." },
+    "/emailInvites/{inviteId}": { "schema": { "$ref": "#/entities/Family" }, "description": "Email invites to family." }
+  }
+}
